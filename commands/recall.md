@@ -6,7 +6,7 @@ allowed-tools: mcp__plugin_attacca_attacca__memory_recall
 
 Ask Attacca memory what it knows about: $ARGUMENTS
 
-Call the `memory_recall` MCP tool once with `message` set to "$ARGUMENTS" and `session_id` set to
+Call the `memory_recall` MCP tool once with `query` set to "$ARGUMENTS" and `session_id` set to
 `cc:` followed by the current session id from the hook context (if you do not have it, use
 `cc:${CLAUDE_SESSION_ID}`). Then answer in this shape:
 

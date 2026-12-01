@@ -5,7 +5,8 @@ knows about you, your projects and the decisions you have settled is recalled an
 context at session start and before each prompt, so you do not start every session by explaining
 yourself again.
 
-This is v0.2: the read path is on by default, and the **write path is opt-in**. It recalls memory
+This is v0.3: the read path is on by default, the **write-back hook is opt-in**, and
+`/attacca:remember` writes only when you ask it to. It recalls memory
 and shows you what Attacca knows; with `observe_enabled` it also sends each completed turn back to
 Attacca in six-turn batches, so the next session (and Attacca chat) can recall what you settled here.
 Write-back ships **switched off**.
@@ -41,9 +42,10 @@ and only a different **Attacca URL** (one that mounts the route) gets the slash 
 ### Getting the API key
 
 1. Sign in at <https://attacca.cc> and open **Settings → API keys**.
-2. Create a key with the **`memory:read`** scope. Add **`memory:write`** only if you turn on
-   `observe_enabled`; a key without it drops observe batches instead of failing a prompt (see
-   [Write-back](#write-back-opt-in)).
+2. Create a key with the **`memory:read`** scope. Add **`memory:write`** if you turn on
+   `observe_enabled` **or** want to use `/attacca:remember` — without it a key drops observe batches
+   instead of failing a prompt (see [Write-back](#write-back-opt-in)) and the remember command is
+   refused with `insufficient_scope`.
 3. Copy the key once (it starts with `atk_`; Attacca shows it only at creation).
 
 ## Verified on a clean machine (2026-11-24)
@@ -297,9 +299,9 @@ machine where `python3` is not on `PATH` (some Windows installs) the hook cannot
 up as a hook error notice and nothing else, and will move to a Node single file if Windows turns out
 to matter.
 
-## `/attacca:recall` and `/attacca:status`
+## `/attacca:recall`, `/attacca:remember` and `/attacca:status`
 
-Both commands use the plugin's MCP server (`${attacca_url}/v1/mcp`, declared in `.mcp.json`). The
+All three commands use the plugin's MCP server (`${attacca_url}/v1/mcp`, declared in `.mcp.json`). The
 server name inside Claude Code is namespaced by the plugin, so the tools are really called:
 
 | Tool | Real name |
@@ -307,9 +309,10 @@ server name inside Claude Code is namespaced by the plugin, so the tools are rea
 | recall | `mcp__plugin_attacca_attacca__memory_recall` |
 | search | `mcp__plugin_attacca_attacca__memory_search` |
 | status | `mcp__plugin_attacca_attacca__memory_status` |
+| remember | `mcp__plugin_attacca_attacca__memory_remember` |
 
 Note it is `mcp__plugin_attacca_attacca__…`, not `mcp__attacca__…`: the middle segment is the
-plugin and the last is the server. Both `commands/*.md` files already use the fully qualified names
+plugin and the last is the server. All three `commands/*.md` files already use the fully qualified names
 in their `allowed-tools`, and the skill refers to them by the bare tool name because that is how a
 model reads them.
 
@@ -372,7 +375,8 @@ schema.
   default `false`).
 - MCP read tools (`memory_recall`, `memory_search`, `memory_status`): live against an instance with
   `MEMORY_MCP_ENABLED`; exposed as `mcp__plugin_attacca_attacca__*` and loaded through `ToolSearch`.
-- `notes` / `/attacca:remember`: not in this version.
+- `/attacca:remember` (account-level authored notes, needs `memory:write`): live against an instance
+  running the release that added `POST /v1/memory/notes` and the `memory_remember` tool.
 - License: not chosen yet; the repository is public without one until the owner sets it. Note that
   `claude plugin validate . --profile directory` (the stricter profile used for a marketplace
   submission) fails on `LICENSE_MISSING` until this is settled, and warns about a missing icon.

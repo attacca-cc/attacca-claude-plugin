@@ -1,6 +1,6 @@
 ---
 name: attacca-memory
-description: Use when the user asks what Attacca remembers about them, a project, or a past decision, or when prior context from Attacca would change the answer - questions like "what do you know about me", "why did we decide X", "what was the state of project Y". Reads long-term memory through the plugin's Attacca MCP tools.
+description: Use when the user asks what Attacca remembers about them, a project, or a past decision, or when prior context from Attacca would change the answer - questions like "what do you know about me", "why did we decide X", "what was the state of project Y". Reads long-term memory through the plugin's Attacca MCP tools, and writes one when the user asks it to keep something.
 ---
 
 # Attacca memory
