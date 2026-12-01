@@ -32,11 +32,11 @@ hooks pick the key up, and run `/attacca:status` to see how many nodes Attacca h
 
 **The hooks work wherever the key does; the two slash commands need the MCP route.** `/attacca:status`
 and `/attacca:recall` call the plugin's MCP server at `${attacca_url}/v1/mcp`, and that route is only
-mounted on an instance that sets `MEMORY_MCP_ENABLED`. `https://attacca.cc/api/v1/mcp` answers 404 as
-of 2026-11-24, so an install that leaves the default URL gets the recall hooks and a `/attacca:status`
-that reports the server as unreachable. Point **Attacca URL** at an instance with the flag on (ours:
-`https://staging.attacca.cc/api`) to use them. That is where v0.2 stands, not a misconfiguration on
-your side.
+mounted on an instance that sets `MEMORY_MCP_ENABLED`. `https://attacca.cc/api/v1/mcp` answers `401`
+since 2026-12-01, so an install that leaves the default URL gets both: the recall hooks and the two
+slash commands. If a request to `${attacca_url}/v1/mcp` answers `404`, that instance has the flag off
+and only a different **Attacca URL** (one that mounts the route) gets the slash commands; if it answers
+`401`, the route is there and a failing command is a key problem.
 
 ### Getting the API key
 
@@ -321,8 +321,8 @@ tool is used, and it is why `/attacca:status` works even though no tool schema i
 
 The read surface is live on an Attacca instance that sets `MEMORY_MCP_ENABLED`. On an instance
 without it `/v1/mcp` is a 404 and the commands say so; the hooks above keep working either way. As of
-2026-11-24 our own production instance is one of the ones without it, so the default URL installs get
-the hooks and not the slash commands.
+2026-12-01 our own production instance sets it, so a default URL install gets the hooks and the slash
+commands together.
 
 ## Hook output schema, as implemented
 
