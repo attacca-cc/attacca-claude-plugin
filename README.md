@@ -49,28 +49,40 @@ key. Plugin 0.2.2, Claude Code 2.1.330.
   needed) carried the recalled block into its first request, and the deferred-tool reminder listed
   the three MCP tools by their real names.
 
-**What the numbers are, and what they are not.** The recall call itself is fast; the hook's wall
-time is dominated by starting a Python process on this machine.
+**What the numbers are, and what they are not.** Two different things are measured here and they
+belong in different places: the recall call is the network and the engine, while the hook's wall time
+is the plugin's own cost on the machine running it.
+
+The hook is measured where the answer is about the plugin rather than the host: a plain
+`ubuntu-latest` GitHub Actions runner, 30 samples per hook, a fresh interpreter each time the way
+Claude Code starts one, against a loopback stub of `/v1/memory/recall` so the engine and the network
+stay out of the number.
+
+| Hook wall (ubuntu-latest, n=30) | p50 | p95 | max | injected chars |
+|---|---|---|---|---|
+| `SessionStart` | 89 ms | **97 ms** | 146 ms | 2,972 |
+| `UserPromptSubmit` | 89 ms | 90 ms | 98 ms | 1,892 |
+
+`tests/bench_hooks.py` produces that table and the `hooks latency (ubuntu-latest, n=30)` CI job runs
+it on every push, failing when `SessionStart` p95 goes over the 2 s budget, so the claim is
+re-measured rather than quoted from one transcript.
+
+The recall side, measured against a real deployment, 30 requests:
 
 | Measurement | n | p50 | p95 | max |
 |---|---|---|---|---|
 | `POST /v1/memory/recall` wall (client, `budget_tokens: 800`) | 30 | 620 ms | **799 ms** | 924 ms |
 | same request, `diagnostics.elapsed_ms` (server-side engine) | 30 | 165 ms | 204 ms | 319 ms |
-| `SessionStart` hook wall, fresh session each time | 30 | 3.0 s | 7.7 s | 8.4 s |
-| `UserPromptSubmit` hook wall, 30 distinct prompts | 30 | 5.4 s | 8.4 s | 8.6 s |
-| `python3 -c pass` on the same host | 5 | 0.8 s | 2.8 s | 2.8 s |
-| `python3 -c 'import urllib.request'` on the same host | 5 | 4.0 s | 4.8 s | 4.8 s |
 
-A second, interleaved set of 10 runs per hook measured `SessionStart` p50 5.1 s and
-`UserPromptSubmit` p50 5.4 s, so read the hook rows as "several seconds, varying with host noise".
+So the per-prompt recall meets its p95 ≤ 800 ms target at the surface (799 ms) and by a wide margin
+inside the engine (204 ms), and the 2 s SessionStart budget is met on a standard runner at 97 ms p95.
 
-So the per-prompt recall meets its p95 ≤ 800 ms target at the surface (799 ms) and by a wide
-margin inside the engine (204 ms), but the 2 s SessionStart budget is **not** met on this host:
-starting the interpreter and importing the standard library already costs ~4 s here (a virtiofs
-home volume; the same host runs a hello-world `rustc` in 8-57 s). Running the identical script from
-the container filesystem instead of the home volume did not help (p50 5.7 s), which is the evidence
-that the cost is process start, not the plugin's own I/O. The hook's own contribution is the recall
-row above: about 0.6 s at the surface, 0.2 s inside the engine.
+The same measurements on the VM this work was done on are a property of **that host**, and are kept
+only as the control that says so: `python3 -c pass` alone takes 0.8 s at p50 there and importing
+`urllib.request` 4.0 s, because its home volume is a virtiofs mount (the same host runs a hello-world
+`rustc` in 8-57 s). `SessionStart` measured 3.0 s at p50 and 7.7 s at p95 there, and running the
+identical script from the container filesystem instead of the home volume did not help (p50 5.7 s),
+which is the evidence that the cost is process start rather than the plugin's own I/O.
 
 The two budgets the *script* owns were verified directly against a server that accepts the
 connection and then sleeps: `SessionStart` abandons the call at 2.0 s and `UserPromptSubmit` at
@@ -320,7 +332,8 @@ Taken from the official reference at <https://code.claude.com/docs/en/hooks> at 
 ## Development
 
 ```
-python3 -m unittest discover -s tests -v   # 70 tests, no network
+python3 -m unittest discover -s tests -v   # 75 tests, no network
+python3 tests/bench_hooks.py --runs 30     # hook wall time; --no-fail on a slow host
 claude plugin validate .                   # manifest, hooks, .mcp.json
 ```
 
@@ -340,6 +353,10 @@ schema.
   default `false`).
 - MCP read tools (`memory_recall`, `memory_search`, `memory_status`): live against an instance with
   `MEMORY_MCP_ENABLED`; exposed as `mcp__plugin_attacca_attacca__*` and loaded through `ToolSearch`.
+  The default `https://attacca.cc/api` does not serve `/v1/mcp` yet (a `POST` there answers 404 today,
+  while staging answers 401), so on the default URL the recall hooks work and `claude mcp list` shows
+  no tools. Point **Attacca URL** at an instance that has the route if you want them before the
+  production promotion lands.
 - `notes` / `/attacca:remember`: not in this version.
 - License: not chosen yet; the repository is public without one until the owner sets it. Note that
   `claude plugin validate . --profile directory` (the stricter profile used for a marketplace
