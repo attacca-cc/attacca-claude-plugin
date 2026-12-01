@@ -24,6 +24,21 @@ jobs:
       - name: Manifest cross-check (user_config, hook paths, marketplace)
         run: python -m unittest discover -s tests -p 'test_manifests.py' -v
 
+  latency:
+    name: hooks latency (ubuntu-latest, n=30)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      # The measurement the README quotes: a fresh interpreter per sample, the
+      # event on stdin, a loopback stub of /v1/memory/recall, so the number is
+      # the plugin's own cost on a standard runner rather than the engine's or
+      # the network's. Fails when SessionStart p95 is over 2 s.
+      - name: Measure the hook wall time (SessionStart p95 <= 2 s)
+        run: python3 tests/bench_hooks.py --runs 30
+
   validate:
     name: claude plugin validate
     runs-on: ubuntu-latest
