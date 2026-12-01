@@ -1,7 +1,7 @@
 {
   "name": "attacca",
   "displayName": "Attacca Memory",
-  "version": "0.2.2",
+  "version": "0.3.0",
   "description": "Bring your Attacca long-term memory into Claude Code: what Attacca already knows is injected at session start and on each prompt, and (opt-in) your completed turns are written back in six-turn batches.",
   "author": {
     "name": "Walrus Lab",
@@ -32,7 +32,7 @@
     "attacca_token": {
       "type": "string",
       "title": "Attacca API key",
-      "description": "An API key with the memory:read scope. Add memory:write too if you turn on observe_enabled. Create one in Attacca under Settings -> API keys.",
+      "description": "An API key with the memory:read scope. Add memory:write too if you turn on observe_enabled or want to use /attacca:remember. Create one in Attacca under Settings -> API keys.",
       "sensitive": true,
       "required": true
     },
