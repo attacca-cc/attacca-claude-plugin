@@ -224,10 +224,6 @@ class McpTest(unittest.TestCase):
         self.assertIn("no_project", answer["result"]["content"][0]["text"])
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 SIDECAR_BIN = ROOT / "sidecar" / "target" / "release" / ("attacca-sidecar" + (".exe" if os.name == "nt" else ""))
 
 
@@ -259,3 +255,7 @@ class SidecarSmokeTest(unittest.TestCase):
 
                 info = json.loads((Path(tmp) / "sidecar.json").read_text())
                 os.kill(int(info["pid"]), signal.SIGTERM if os.name != "nt" else signal.SIGINT)
+
+
+if __name__ == "__main__":
+    unittest.main()
