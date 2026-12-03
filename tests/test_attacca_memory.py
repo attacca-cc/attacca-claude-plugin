@@ -12,7 +12,6 @@ import sys
 import tempfile
 import time
 import unittest
-import urllib.error
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -25,9 +24,13 @@ am = importlib.util.module_from_spec(_spec)
 sys.modules["attacca_memory"] = am
 _spec.loader.exec_module(am)
 
+# Hermetic: a test run inside a Claude Code session would otherwise find the
+# session's own repository through this variable.
+os.environ.pop("CLAUDE_PROJECT_DIR", None)
+
 
 class StubClient:
-    """Stands in for HttpRecallClient: returns, raises, or stalls on demand."""
+    """Stands in for AttaccaClient: returns, raises, or stalls on demand."""
 
     def __init__(self, response=None, error=None, delay=0.0):
         self.response = {} if response is None else response
@@ -50,9 +53,17 @@ class StubClient:
             raise self.error
         return self.response
 
+    def call(self, method, params=None, timeout=10.0):
+        """The journal's calls: no project matches, so the journal is off."""
+        if self.error:
+            raise self.error
+        if method == "list_projects":
+            return []
+        raise am.SidecarError("method_not_found", method)
+
 
 def make_config(tmpdir, **overrides):
-    values = dict(token="atk_test", state_dir=tmpdir)
+    values = dict(state_dir=tmpdir)
     values.update(overrides)
     return am.Config(**values)
 
@@ -107,12 +118,6 @@ class SkipRulesTest(unittest.TestCase):
         self.assertEqual(
             am.skip_reason(LONG_PROMPT, config, self.state, self.now),
             "recall_on_prompt=false",
-        )
-
-    def test_missing_token_is_skipped(self):
-        config = make_config(self.tmp.name, token="")
-        self.assertEqual(
-            am.skip_reason(LONG_PROMPT, config, self.state, self.now), "no_token"
         )
 
     def test_circuit_breaker_opens_for_sixty_seconds(self):
@@ -204,17 +209,14 @@ class FailOpenTest(unittest.TestCase):
         self.config = make_config(self.tmp.name)
 
     def test_network_error_returns_nothing(self):
-        client = StubClient(error=urllib.error.URLError("connection refused"))
+        client = StubClient(error=am.SidecarError("unreachable", "connection refused"))
         self.assertIsNone(am.handle_prompt_submit(prompt_event(LONG_PROMPT), self.config, client))
         self.assertIsNone(
             am.handle_session_start({"session_id": "s1"}, self.config, client)
         )
 
-    def test_http_503_returns_nothing(self):
-        error = urllib.error.HTTPError(
-            "https://attacca.cc/v1/memory/recall", 503, "busy", {}, None
-        )
-        client = StubClient(error=error)
+    def test_attacca_error_returns_nothing(self):
+        client = StubClient(error=am.SidecarError("internal", "busy"))
         self.assertIsNone(am.handle_prompt_submit(prompt_event(LONG_PROMPT), self.config, client))
 
     def test_bad_payload_returns_nothing(self):
@@ -235,8 +237,9 @@ class FailOpenTest(unittest.TestCase):
             "PATH": os.environ.get("PATH", ""),
             "HOME": os.environ.get("HOME", ""),
             "CLAUDE_PLUGIN_OPTION_ATTACCA_URL": "http://127.0.0.1:9",
-            "CLAUDE_PLUGIN_OPTION_ATTACCA_TOKEN": "atk_test",
             "CLAUDE_PLUGIN_DATA": self.tmp.name,
+            # No sidecar is running and none can be started: the hook must stay quiet.
+            "ATTACCA_SIDECAR_BIN": os.path.join(self.tmp.name, "no-such-sidecar"),
         }
         event = json.dumps(prompt_event(LONG_PROMPT))
         result = subprocess.run(
@@ -268,20 +271,20 @@ class CircuitBreakerTest(unittest.TestCase):
         self.config = make_config(self.tmp.name, circuit_breaker_secs=60.0)
 
     def test_second_prompt_after_a_failure_does_not_call_the_server(self):
-        client = StubClient(error=urllib.error.URLError("down"))
+        client = StubClient(error=am.SidecarError("unreachable", "down"))
         am.handle_prompt_submit(prompt_event(LONG_PROMPT), self.config, client, now=500.0)
         self.assertEqual(len(client.calls), 1)
         am.handle_prompt_submit(prompt_event(LONG_PROMPT), self.config, client, now=520.0)
         self.assertEqual(len(client.calls), 1, "circuit breaker did not hold")
 
     def test_circuit_closes_after_the_window(self):
-        client = StubClient(error=urllib.error.URLError("down"))
+        client = StubClient(error=am.SidecarError("unreachable", "down"))
         am.handle_prompt_submit(prompt_event(LONG_PROMPT), self.config, client, now=500.0)
         am.handle_prompt_submit(prompt_event(LONG_PROMPT), self.config, client, now=561.0)
         self.assertEqual(len(client.calls), 2)
 
     def test_success_clears_the_breaker(self):
-        failing = StubClient(error=urllib.error.URLError("down"))
+        failing = StubClient(error=am.SidecarError("unreachable", "down"))
         am.handle_prompt_submit(prompt_event(LONG_PROMPT), self.config, failing, now=500.0)
         working = StubClient(response={"rendered": "a memory", "nodes": []})
         out = am.handle_prompt_submit(prompt_event(LONG_PROMPT), self.config, working, now=700.0)
@@ -346,7 +349,7 @@ class AlreadyInjectedTest(unittest.TestCase):
         }
         out = am.handle_prompt_submit(prompt_event(LONG_PROMPT), self.config, client)
         self.assertIsNotNone(out)
-        self.assertEqual(out["hookSpecificOutput"]["additionalContext"], "About B.")
+        self.assertEqual(out["hookSpecificOutput"]["additionalContext"], am.NEXT_TURN_LABEL + "About B.")
 
     def test_a_claim_keeps_the_answer_even_when_nodes_are_known(self):
         client = StubClient(
@@ -378,9 +381,11 @@ class DefaultBaseUrlTest(unittest.TestCase):
         config = am.Config.from_env({})
         self.assertEqual(config.base_url, "https://attacca.cc/api")
 
-    def test_the_recall_url_is_the_proxied_path(self):
-        client = am.HttpRecallClient("https://attacca.cc/api", "atk_test")
-        self.assertEqual(client.base_url + "/v1/memory/recall", "https://attacca.cc/api/v1/memory/recall")
+    def test_the_zyris_endpoint_hangs_off_the_api_base(self):
+        from sidecar import zyris_url
+
+        self.assertEqual(zyris_url("https://attacca.cc/api"), "wss://attacca.cc/api/zyris/v1/ws")
+        self.assertEqual(zyris_url("http://localhost:3000/api/"), "ws://localhost:3000/api/zyris/v1/ws")
 
 
 class TokenBudgetTest(unittest.TestCase):

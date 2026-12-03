@@ -24,9 +24,10 @@ change them: a statement longer than 2,000 characters ("statement must be at mos
 a statement that is entirely a credential ("statement is entirely a credential; nothing was stored") —
 for both, say what the server said and ask for a shorter or non-secret sentence.
 
-If the tool refuses because the key lacks the `memory:write` scope, say so and point at the README's
-"Getting the API key" section: the user needs a key with `memory:write`, and this is not something
-you can grant. If the tool is unavailable at all (the MCP server is not connected), say that and
-suggest `/attacca:status` rather than pretending it was saved.
+If the tool refuses with `forbidden_scope`, the plugin's login was approved without `memory:write`;
+say so: the user can revoke the `claude-code` credential in Attacca and approve the next login with
+every scope it asks for. If the tool answers `login_required`, Attacca is not connected yet: the
+code to enter is shown at session start. If the tool is unavailable at all (the MCP server is not
+connected), say that and suggest `/attacca:status` rather than pretending it was saved.
 
 Keep the reply to those few lines: the user wants to know it was kept, not to read the payload.

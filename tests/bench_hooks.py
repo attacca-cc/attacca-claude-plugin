@@ -4,9 +4,9 @@
 
 The unit tests check behaviour with an in-process stub client. This measures the
 thing a user feels: one hook invocation the way Claude Code runs it -- a fresh
-interpreter, the event on stdin, the rendered block on stdout -- against an HTTP
-server that answers the way Attacca does, including the ~150 ms the recall
-engine takes at the median.
+interpreter, the event on stdin, the rendered block on stdout -- against a stub
+sidecar (the loopback JSON-lines server attacca-sidecar runs) that answers the
+way Attacca does, including the ~150 ms the recall engine takes at the median.
 
 Budgets (README, "What it does"): SessionStart 2 s, UserPromptSubmit 4 s.
 The script exits 0 only when the p95 of both holds and an account with no
@@ -25,11 +25,15 @@ import sys
 import tempfile
 import threading
 import time
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import socketserver
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "hooks" / "attacca_memory.py"
+sys.path.insert(0, str(ROOT / "hooks"))
+from sidecar import zyris_url  # noqa: E402
+
+BASE_URL = "http://127.0.0.1:1/api"
 
 SESSIONSTART_BUDGET_MS = 2000
 PROMPT_BUDGET_MS = 4000
@@ -59,49 +63,47 @@ def build_block(seed, target_chars):
     return "\n".join(lines)
 
 
-class _Handler(BaseHTTPRequestHandler):
-    protocol_version = "HTTP/1.1"
-
-    def do_POST(self):  # noqa: N802 - http.server naming
-        length = int(self.headers.get("Content-Length") or 0)
-        body = self.rfile.read(length) if length else b"{}"
+class _Handler(socketserver.StreamRequestHandler):
+    def handle(self):
         try:
-            event = json.loads(body or b"{}")
+            request = json.loads(self.rfile.readline() or b"{}")
         except ValueError:
-            event = {}
-        time.sleep(self.server.delay)
-        rendered = self.server.block_for(event)
-        payload = {
-            "rendered": rendered,
-            "nodes": [{"name": "attacca-memory-0"}, {"name": "attacca-memory-1"}],
-            "diagnostics": {"why": "ok", "elapsed_ms": int(self.server.delay * 1000)},
-        }
-        data = json.dumps(payload).encode("utf-8")
-        self.send_response(200)
-        self.send_header("Content-Type", "application/json")
-        self.send_header("Content-Length", str(len(data)))
-        self.end_headers()
-        self.wfile.write(data)
+            request = {}
+        method, params = request.get("method"), request.get("params") or {}
+        if method == "status":
+            result = {"state": "ready"}
+        elif method == "memory_recall":
+            time.sleep(self.server.delay)
+            result = {
+                "rendered": self.server.block_for(params),
+                "nodes": [{"name": "attacca-memory-0"}, {"name": "attacca-memory-1"}],
+                "diagnostics": {"why": "ok", "elapsed_ms": int(self.server.delay * 1000)},
+            }
+        elif method == "list_projects":
+            result = []
+        else:
+            self.wfile.write(json.dumps({"error": {"code": "method_not_found", "message": str(method)}}).encode() + b"\n")
+            return
+        self.wfile.write(json.dumps({"result": result}).encode("utf-8") + b"\n")
 
-    def log_message(self, *args):  # silence the stub
-        pass
 
-
-def start_stub(delay, block_for):
-    server = ThreadingHTTPServer(("127.0.0.1", 0), _Handler)
+def start_stub(delay, block_for, data_dir):
+    """A stub sidecar, and the `sidecar.json` that points the hooks at it."""
+    server = socketserver.ThreadingTCPServer(("127.0.0.1", 0), _Handler)
+    server.daemon_threads = True
     server.delay = delay
     server.block_for = block_for
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
-    thread.start()
-    return server, f"http://127.0.0.1:{server.server_address[1]}/api"
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    os.makedirs(data_dir, exist_ok=True)
+    info = {"port": server.server_address[1], "token": "bench", "pid": 0, "server": zyris_url(BASE_URL)}
+    Path(data_dir, "sidecar.json").write_text(json.dumps(info))
+    return server
 
 
-def child_env(base_url, data_dir):
+def child_env(data_dir):
     env = {key: value for key, value in os.environ.items() if not key.startswith("ATTACCA_")}
-    env["CLAUDE_PLUGIN_OPTION_ATTACCA_URL"] = base_url
-    env["CLAUDE_PLUGIN_OPTION_ATTACCA_TOKEN"] = "atk_bench"
+    env["CLAUDE_PLUGIN_OPTION_ATTACCA_URL"] = BASE_URL
     env["CLAUDE_PLUGIN_DATA"] = data_dir
-    env.pop("CLAUDE_PLUGIN_OPTION_OBSERVE_ENABLED", None)
     return env
 
 
@@ -168,7 +170,6 @@ def main(argv=None):
             budget = 0
         return _block["start"] if budget >= 1000 else _block["prompt"]
 
-    server, base_url = start_stub(args.delay, block_for)
     stamp = args.stamp or str(int(time.time()))
     rows = []
     failures = []
@@ -177,7 +178,8 @@ def main(argv=None):
         project = Path(work) / "project"
         project.mkdir()
         data_dir = str(Path(work) / "data")
-        env = child_env(base_url, data_dir)
+        server = start_stub(args.delay, block_for, data_dir)
+        env = child_env(data_dir)
 
         try:
             for event_name, label, budget, make_event in (
@@ -216,10 +218,11 @@ def main(argv=None):
                 rows.append(summarise(label, samples, budget))
 
             # An account with no memory: the server renders nothing, so the hook
-            # must print nothing and exit 0.
-            empty_server, empty_url = start_stub(args.delay, lambda event: "")
+            # injects no memory block and exits 0.
+            empty_dir = str(Path(work) / "data-empty")
+            empty_server = start_stub(args.delay, lambda event: "", empty_dir)
             try:
-                empty_env = child_env(empty_url, str(Path(work) / "data-empty"))
+                empty_env = child_env(empty_dir)
                 for event_name, event in (
                     (
                         "SessionStart",
@@ -242,7 +245,10 @@ def main(argv=None):
                     _, completed = run_hook(event, empty_env)
                     if completed.returncode != 0:
                         failures.append(f"empty-memory {event_name} exited {completed.returncode}")
-                    if completed.stdout.strip():
+                    # Session start still says the journal is off here; no memory block, though.
+                    if "Attacca memory --" in completed.stdout or (
+                        event_name == "UserPromptSubmit" and completed.stdout.strip()
+                    ):
                         failures.append(
                             f"empty-memory {event_name} printed something: {completed.stdout[:200]!r}"
                         )

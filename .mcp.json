@@ -1,10 +1,13 @@
 {
   "mcpServers": {
     "attacca": {
-      "type": "http",
-      "url": "${user_config.attacca_url}/v1/mcp",
-      "headers": {
-        "Authorization": "Bearer ${user_config.attacca_token}"
+      "type": "stdio",
+      "command": "python3",
+      "args": ["${CLAUDE_PLUGIN_ROOT}/hooks/attacca_mcp.py"],
+      "env": {
+        "CLAUDE_PLUGIN_OPTION_ATTACCA_URL": "${user_config.attacca_url}",
+        "CLAUDE_PLUGIN_DATA": "${CLAUDE_PLUGIN_DATA}",
+        "CLAUDE_PLUGIN_ROOT": "${CLAUDE_PLUGIN_ROOT}"
       }
     }
   }
