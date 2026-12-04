@@ -25,7 +25,7 @@ MANIFEST = ROOT / ".claude-plugin" / "plugin.json"
 MARKETPLACE = ROOT / ".claude-plugin" / "marketplace.json"
 MCP = ROOT / ".mcp.json"
 HOOKS = ROOT / "hooks" / "hooks.json"
-SCRIPT = ROOT / "hooks" / "attacca_memory.py"
+SCRIPT = ROOT / "sidecar" / "src" / "client.rs"  # where the hooks read their options
 
 USER_CONFIG_REF = re.compile(r"\$\{user_config\.([A-Za-z0-9_]+)\}")
 PLUGIN_OPTION_ENV = re.compile(r"CLAUDE_PLUGIN_OPTION_([A-Z0-9_]+)")
@@ -81,11 +81,18 @@ class ManifestTest(unittest.TestCase):
             "'the option is unset'): " + ", ".join(undeclared),
         )
 
-    def test_the_one_required_option_is_the_token(self):
+    def test_no_option_is_required(self):
+        # The credential comes from the device-code login the sidecar runs, not from a pasted key,
+        # so a fresh install works without `/plugin configure`.
         required = sorted(k for k, v in self.user_config.items() if v.get("required"))
-        self.assertEqual(required, ["attacca_token"])
-        self.assertTrue(self.user_config["attacca_token"].get("sensitive"),
-                        "the token must be marked sensitive so it is stored as a credential")
+        self.assertEqual(required, [])
+
+    def test_the_sidecar_release_is_this_version(self):
+        # The launcher downloads the binary from the release named after this version, and the
+        # release workflow builds the crate: all three say the same version.
+        version = self.manifest["version"]
+        self.assertIn(f'PLUGIN_VERSION = "{version}"', (ROOT / "hooks" / "launch.py").read_text())
+        self.assertIn(f'\nversion = "{version}"\n', (ROOT / "sidecar" / "Cargo.toml").read_text())
 
     def test_defaults_match_the_documented_base(self):
         # A bare host answers 405 at the edge proxy and the hooks fail open, so
@@ -94,7 +101,12 @@ class ManifestTest(unittest.TestCase):
 
     def test_hook_commands_point_at_files_in_the_repository(self):
         hooks = load(HOOKS)["hooks"]
-        self.assertEqual(sorted(hooks), ["SessionEnd", "SessionStart", "Stop", "UserPromptSubmit"])
+        self.assertEqual(sorted(hooks), ["SessionStart", "Stop", "UserPromptSubmit"])
+        for server in load(MCP)["mcpServers"].values():
+            for arg in server.get("args", []):
+                path = arg.replace("${CLAUDE_PLUGIN_ROOT}/", "")
+                if path.endswith(".py"):
+                    self.assertTrue((ROOT / path).is_file(), f".mcp.json runs {arg}, which is not in the repository")
         for event, entries in hooks.items():
             for entry in entries:
                 for hook in entry["hooks"]:

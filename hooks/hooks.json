@@ -1,5 +1,5 @@
 {
-  "description": "Attacca memory: inject relevant memory at session start and before each prompt; with observe_enabled, send completed turns back in six-turn batches.",
+  "description": "Attacca memory over Zyris: log in with a device code, inject the profile and the project journal at session start and after compaction, recall memory for each prompt into the next turn, and ask for a journal entry when a turn did work without one.",
   "hooks": {
     "SessionStart": [
       {
@@ -8,8 +8,14 @@
           {
             "type": "command",
             "command": "python3",
-            "args": ["${CLAUDE_PLUGIN_ROOT}/hooks/attacca_memory.py", "session-start"],
-            "timeout": 10,
+            "args": [
+              "-I",
+              "-S",
+              "${CLAUDE_PLUGIN_ROOT}/hooks/launch.py",
+              "hook",
+              "session-start"
+            ],
+            "timeout": 90,
             "statusMessage": "Recalling Attacca memory"
           }
         ]
@@ -21,8 +27,14 @@
           {
             "type": "command",
             "command": "python3",
-            "args": ["${CLAUDE_PLUGIN_ROOT}/hooks/attacca_memory.py", "prompt-submit"],
-            "timeout": 10
+            "args": [
+              "-I",
+              "-S",
+              "${CLAUDE_PLUGIN_ROOT}/hooks/launch.py",
+              "hook",
+              "prompt-submit"
+            ],
+            "async": true
           }
         ]
       }
@@ -33,20 +45,14 @@
           {
             "type": "command",
             "command": "python3",
-            "args": ["${CLAUDE_PLUGIN_ROOT}/hooks/attacca_memory.py", "stop"],
-            "async": true
-          }
-        ]
-      }
-    ],
-    "SessionEnd": [
-      {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "python3",
-            "args": ["${CLAUDE_PLUGIN_ROOT}/hooks/attacca_memory.py", "session-end"],
-            "async": true
+            "args": [
+              "-I",
+              "-S",
+              "${CLAUDE_PLUGIN_ROOT}/hooks/launch.py",
+              "hook",
+              "stop"
+            ],
+            "timeout": 10
           }
         ]
       }

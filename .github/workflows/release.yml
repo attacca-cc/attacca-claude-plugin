@@ -1,0 +1,45 @@
+name: release
+
+# Publishes the sidecar binaries the hooks download on first use
+# (hooks/launch.py: RELEASE_URL). Push a tag `v<plugin.json version>`; the
+# asset names are the contract with that URL.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: attacca-sidecar-${{ matrix.target }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-latest, target: linux-x86_64, ext: "" }
+          - { os: ubuntu-24.04-arm, target: linux-aarch64, ext: "" }
+          - { os: macos-latest, target: macos-aarch64, ext: "" }
+          - { os: macos-13, target: macos-x86_64, ext: "" }
+          - { os: windows-latest, target: windows-x86_64, ext: ".exe" }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: The tag is the plugin's version
+        shell: bash
+        run: |
+          version=$(python3 -c 'import json; print(json.load(open(".claude-plugin/plugin.json"))["version"])')
+          test "v$version" = "$GITHUB_REF_NAME"
+      - name: Build
+        run: cargo build --release --locked
+        working-directory: sidecar
+      - name: Upload
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          asset="attacca-sidecar-${{ matrix.target }}${{ matrix.ext }}"
+          cp "sidecar/target/release/attacca-sidecar${{ matrix.ext }}" "$asset"
+          gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 || gh release create "$GITHUB_REF_NAME" --title "$GITHUB_REF_NAME" --notes "" || true
+          gh release upload "$GITHUB_REF_NAME" "$asset" --clobber

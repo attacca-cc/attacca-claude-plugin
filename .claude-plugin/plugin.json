@@ -1,8 +1,8 @@
 {
   "name": "attacca",
   "displayName": "Attacca Memory",
-  "version": "0.3.0",
-  "description": "Bring your Attacca long-term memory into Claude Code: what Attacca already knows is injected at session start and on each prompt, and (opt-in) your completed turns are written back in six-turn batches.",
+  "version": "0.4.0",
+  "description": "Bring your Attacca long-term memory into Claude Code over Zyris: the profile and the project journal at session start and after compaction, memory recalled for each prompt into the next turn, and a journal entry after each piece of work.",
   "author": {
     "name": "Walrus Lab",
     "email": "attacca@walruslab.org",
@@ -19,39 +19,23 @@
   ],
   "network": {
     "hosts": [
-      "attacca.cc"
+      "attacca.cc",
+      "github.com",
+      "objects.githubusercontent.com"
     ]
   },
   "userConfig": {
     "attacca_url": {
       "type": "string",
       "title": "Attacca URL",
-      "description": "Base URL of your Attacca instance, including the /api prefix. Leave the default unless you run a self-hosted one (no trailing slash).",
+      "description": "Base URL of your Attacca instance, including the /api prefix (no trailing slash). The plugin connects to its Zyris endpoint, <url>/zyris/v1/ws. Leave the default unless you self-host.",
       "default": "https://attacca.cc/api"
-    },
-    "attacca_token": {
-      "type": "string",
-      "title": "Attacca API key",
-      "description": "An API key with the memory:read scope. Add memory:write too if you turn on observe_enabled or want to use /attacca:remember. Create one in Attacca under Settings -> API keys.",
-      "sensitive": true,
-      "required": true
     },
     "recall_on_prompt": {
       "type": "boolean",
       "title": "Recall on every prompt",
-      "description": "Fetch and inject relevant memory before each prompt you send. Turn off to recall only at session start.",
+      "description": "Recall memory for each prompt you send; the result is given to Claude on the next turn. Turn off to recall only at session start.",
       "default": true
-    },
-    "project_id": {
-      "type": "string",
-      "title": "Project id (optional)",
-      "description": "Attacca project this session belongs to. Reserved: the read surface accepts it and ignores it until project binding ships."
-    },
-    "observe_enabled": {
-      "type": "boolean",
-      "title": "Send session activity back to Attacca",
-      "description": "Off by default. When on, each completed turn (your prompt and Claude's reply) is queued locally and sent to Attacca in six-turn batches, so the next session and Attacca chat can recall it. Needs a key with the memory:write scope. A repository can opt out with `.claude/attacca.toml` (observe = false).",
-      "default": false
     }
   }
 }

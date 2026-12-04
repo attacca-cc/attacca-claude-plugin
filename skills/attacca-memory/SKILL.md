@@ -6,15 +6,17 @@ description: Use when the user asks what Attacca remembers about them, a project
 # Attacca memory
 
 Attacca holds this user's long-term memory: entities, concepts, events, artifacts, and the
-decisions their projects have settled. This plugin recalls it automatically at session start and
-before each prompt, and exposes it as tools for when the automatic block is not enough.
+decisions their projects have settled. This plugin recalls it automatically at session start (and
+after compaction) and for each prompt (the block arrives on the following turn, labelled as memory
+recalled for the previous prompt), keeps the project's Attacca journal, and exposes it all as tools
+for when the automatic block is not enough. It reaches Attacca over Zyris through a local sidecar.
 
 ## Tools
 
 Claude Code registers these as `mcp__plugin_attacca_attacca__<name>` (the plugin and the server are
 both named `attacca`) and lists them as **deferred**: their schemas are not in the prompt until
 `ToolSearch` fetches them with `query: "select:mcp__plugin_attacca_attacca__memory_recall"` (and the
-same for the other two). Do that once when a memory question actually arrives, not on every turn.
+same for the others). Do that once when a memory question actually arrives, not on every turn.
 
 - **`memory_recall`** - Recall Attacca memory for a message. Runs the same recall a turn inside
   Attacca runs and returns the block it would have injected, plus the nodes and claims it was built
@@ -56,6 +58,10 @@ same for the other two). Do that once when a memory question actually arrives, n
 
 - **`memory_remember`** (and `/attacca:remember`) writes on purpose: the user asked for it, and the
   sentence lands immediately as an `authored` claim.
-- **The Stop hook**, only when `observe_enabled` is on, batches completed turns back to Attacca; see
-  the README's "Write-back" section. With it off, nothing this session decides reaches Attacca on its
-  own - say that plainly rather than implying the memory updated itself.
+- **`journal_append`** writes one entry to today's `docs/journal/YYYY-MM-DD.md` in the project's
+  Attacca docs. Call it when you finish a meaningful piece of work, following the journal guide the
+  session start injected; the Stop hook asks for one when a turn changed files or ran commands and
+  wrote none. Attacca compiles the journal into memory, so this is how work done here reaches later
+  sessions. Nothing else this plugin does writes back on its own.
+- **`journal_read`** reads the project's journal (a day, or the newest one). Read it before
+  searching the filesystem for where the project lives.
