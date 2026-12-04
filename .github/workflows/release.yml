@@ -1,7 +1,7 @@
 name: release
 
 # Publishes the sidecar binaries the hooks download on first use
-# (hooks/sidecar.py: RELEASE_URL). Push a tag `v<plugin.json version>`; the
+# (hooks/launch.py: RELEASE_URL). Push a tag `v<plugin.json version>`; the
 # asset names are the contract with that URL.
 on:
   push:
