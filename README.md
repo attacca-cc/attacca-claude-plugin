@@ -94,9 +94,17 @@ project = "kospi200"   # the Attacca project this repository's journal goes to
 
 ## The sidecar
 
-`sidecar/` is a Rust program (`attacca-sidecar`) built on the `zyris` crate. Claude Code runs hooks
-and MCP servers as short-lived processes, and a Zyris connection is a TLS websocket plus a handshake,
-so one long-lived process holds it for all of them:
+Everything the plugin does runs in one Rust binary, `attacca-sidecar` (`sidecar/`, built on the
+`zyris` crate):
+
+| Command | Started by | What it is |
+|---|---|---|
+| `attacca-sidecar hook <event>` | each hook | the hook itself: reads the event, prints the output, exits |
+| `attacca-sidecar mcp` | Claude Code, once per session | the MCP server, on stdio |
+| `attacca-sidecar serve` | the first `hook` or `mcp` that finds none | the one process holding the Zyris connection |
+
+A Zyris connection is a TLS websocket plus a handshake, too slow to open per hook, so `serve` holds
+it for all of them:
 
 - It connects as a `cli` consumer: it serves no capability and registers no node, and calls
   `attacca_api` (`memory_*`, `docs_*`, `list_projects`) on the connection Attacca announces it over.
@@ -104,15 +112,31 @@ so one long-lived process holds it for all of them:
   port and a random token, mode `0600`. A client sends one JSON line `{token, method, params}` and
   reads one line back. A request with the wrong token, or a method outside the allowlist, is refused.
 - The credential is `${CLAUDE_PLUGIN_DATA}/credential.json`, mode `0600`. It never expires; if
-  Attacca refuses it, the sidecar deletes it and the next session shows a new code.
-- It exits after 30 idle minutes; the next hook starts it again. One sidecar serves every session on
-  the machine.
+  Attacca refuses it, `serve` deletes it and the next session shows a new code.
+- It runs on one thread and exits after 30 idle minutes; the next hook starts it again. One `serve`
+  serves every session on the machine.
 
-The hooks find the binary in this order: `ATTACCA_SIDECAR_BIN`; a development build at
-`sidecar/target/release/attacca-sidecar`; `${CLAUDE_PLUGIN_DATA}/bin/attacca-sidecar-v<version>`,
-downloaded once from the release `v<version>` of this repository (`attacca-sidecar-<os>-<arch>`, for
-linux and macOS on x86_64 and aarch64, and windows on x86_64). Elsewhere, build it with
-`cargo build --release` in `sidecar/` and point `ATTACCA_SIDECAR_BIN` at it.
+**What it costs** (Linux x86_64, measured with `/usr/bin/time` and `ps`; the release binary is
+3.6 MB):
+
+| Process | Lives | Memory |
+|---|---|---|
+| a hook (`Stop`, `UserPromptSubmit`, `SessionStart`) | ~5 ms of its own, plus the recall | 12 MB peak while Python execs, 5 MB after |
+| the MCP server | the session | 3.8 MB |
+| `serve`, before login | until 30 idle minutes | 4.4 MB, one thread |
+
+The v0.3 Python hooks took 26 MB and ~40 ms per hook, and the Python MCP server 26 MB per session.
+`serve` with a live connection was not measured; TLS and the websocket add a few MB.
+
+**How Claude Code reaches it.** `hooks.json` and `.mcp.json` run `python3 -I -S hooks/launch.py
+…`, because `python3` is what Claude Code can run on every platform before anything is downloaded.
+The launcher finds the binary and `exec`s it (on Windows it waits for it instead). The binary is,
+in order: `ATTACCA_SIDECAR_BIN`; a development build at `sidecar/target/release/attacca-sidecar`;
+`${CLAUDE_PLUGIN_DATA}/bin/attacca-sidecar-v<version>`, downloaded once from the release
+`v<version>` of this repository (`attacca-sidecar-<os>-<arch>`, for linux and macOS on x86_64 and
+aarch64, and windows on x86_64). Only session start and the MCP server download it; the per-turn
+hooks stay quiet until it is there. Elsewhere, build it with `cargo build --release` in `sidecar/`
+and point `ATTACCA_SIDECAR_BIN` at it.
 
 ## Token budgets
 
@@ -134,14 +158,15 @@ entries plus the guide. The whole `additionalContext` stays under Claude Code's 
 
 ## Hook wall time
 
-`tests/bench_hooks.py` runs each hook the way Claude Code does (a fresh interpreter, the event on
-stdin) against a stub sidecar that spends 150 ms per recall, the engine's own p50. CI runs it on
-every push and fails when a p95 passes its budget (SessionStart 2 s, UserPromptSubmit 4 s; the prompt
-hook is async now, so its number is for the record). A local run (Linux, Python 3.13, n=5): 
-SessionStart p50 193 ms / p95 199 ms, UserPromptSubmit p50 190 ms / p95 195 ms.
+`tests/bench_hooks.py` runs each hook the way Claude Code does (the launcher, the event on stdin)
+against a stub sidecar that spends 150 ms per recall, the engine's own p50. CI runs it on every push
+and fails when a p95 passes its budget (SessionStart 2 s, UserPromptSubmit 4 s; the prompt hook is
+async now, so its number is for the record). A local run (Linux, n=10): SessionStart p50 160 ms /
+p95 161 ms, UserPromptSubmit p50 160 ms / p95 164 ms, so about 10 ms on top of the recall (v0.3's
+Python hooks: about 45 ms).
 
 The first session on a machine is slower: it downloads the sidecar, starts it and dials Attacca. The
-`SessionStart` hook allows 90 seconds for that; the script's own recall deadline is 8 seconds.
+`SessionStart` hook allows 90 seconds for that; the hook's own recall deadline is 8 seconds.
 
 ## Privacy
 
@@ -172,12 +197,12 @@ MCP server gets the URL through `.mcp.json`'s `env`.
 | `ATTACCA_CIRCUIT_BREAKER_SECS` | `60` | how long a failure silences the recall hooks |
 | `ATTACCA_DEBUG` | unset | `1` writes diagnostics to stderr |
 
-The hook scripts are Python 3, standard library only, run as `python3`; the MCP server is
-`hooks/attacca_mcp.py`, the same way.
+The only Python is `hooks/launch.py` (standard library, any Python 3.8+), which hands over to the
+binary.
 
 ## `/attacca:recall`, `/attacca:remember` and `/attacca:status`
 
-The commands use the plugin's MCP server, `attacca` (stdio, `hooks/attacca_mcp.py`), whose tools
+The commands use the plugin's MCP server, `attacca` (stdio, `attacca-sidecar mcp`), whose tools
 Claude Code names `mcp__plugin_attacca_attacca__<tool>`:
 
 | Tool | What it does |
@@ -208,18 +233,19 @@ From <https://code.claude.com/docs/en/hooks>:
 ## Development
 
 ```
-python3 -m unittest discover -s tests -v      # hooks, journal, MCP server, manifests; no network
-(cd sidecar && cargo build --release -j 4)    # the sidecar; the smoke test then runs against it
+(cd sidecar && cargo test)                    # hooks, journal, MCP server: the logic, no network
+(cd sidecar && cargo build --release)         # the binary the launcher finds in a checkout
+python3 -m unittest discover -s tests -v      # manifests, and the launcher + binary end to end
 python3 tests/bench_hooks.py --runs 30        # hook wall time against a stub sidecar
 claude plugin validate .
 ```
 
 `tests/test_manifests.py` cross-checks the manifests: every `${user_config.x}` is declared, every
 `CLAUDE_PLUGIN_OPTION_*` the hook reads is an option, `hooks.json` and `.mcp.json` point at files that
-exist, and `hooks/sidecar.py`'s version matches `plugin.json` (the sidecar download is named after
-it).
+exist, and `hooks/launch.py` and `sidecar/Cargo.toml` carry `plugin.json`'s version (the download is
+named after it).
 
-**Releasing.** Bump the version in `plugin.json` and `hooks/sidecar.py`, then push the tag
+**Releasing.** Bump the version in `plugin.json`, `hooks/launch.py` and `sidecar/Cargo.toml`, then push the tag
 `v<version>`: `.github/workflows/release.yml` builds the sidecar for each platform and attaches it to
 that release. A version without its release cannot start a sidecar on a machine without a local
 build.

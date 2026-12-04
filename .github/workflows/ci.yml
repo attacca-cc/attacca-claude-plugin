@@ -6,25 +6,7 @@ on:
 
 jobs:
   test:
-    name: hooks (python ${{ matrix.python }})
-    runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        python: ["3.11", "3.12"]
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: ${{ matrix.python }}
-      - name: Unit tests
-        run: python -m unittest discover -s tests -v
-
-      - name: Manifest cross-check (user_config, hook and MCP paths, marketplace)
-        run: python -m unittest discover -s tests -p 'test_manifests.py' -v
-
-  sidecar:
-    name: sidecar (build, then the smoke test against the real binary)
+    name: test (cargo test, then the launcher and binary end to end)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -35,11 +17,14 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: sidecar
+      - name: Unit tests (hooks, journal, MCP server)
+        run: cargo test --locked
+        working-directory: sidecar
       - name: Build
         run: cargo build --release --locked
         working-directory: sidecar
-      - name: Smoke test
-        run: python -m unittest tests.test_journal.SidecarSmokeTest -v
+      - name: Manifests, launcher and binary end to end
+        run: python -m unittest discover -s tests -v
 
   validate:
     name: claude plugin validate
@@ -67,6 +52,13 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: sidecar
+      - name: Build the binary the hooks run
+        run: cargo build --release --locked
+        working-directory: sidecar
 
       # The README quotes the p50/p95 of the two read hooks. They used to be
       # measured on the Attacca Computer VM, whose virtiofs home makes process

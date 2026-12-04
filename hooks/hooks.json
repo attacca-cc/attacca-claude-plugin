@@ -8,7 +8,13 @@
           {
             "type": "command",
             "command": "python3",
-            "args": ["${CLAUDE_PLUGIN_ROOT}/hooks/attacca_memory.py", "session-start"],
+            "args": [
+              "-I",
+              "-S",
+              "${CLAUDE_PLUGIN_ROOT}/hooks/launch.py",
+              "hook",
+              "session-start"
+            ],
             "timeout": 90,
             "statusMessage": "Recalling Attacca memory"
           }
@@ -21,7 +27,13 @@
           {
             "type": "command",
             "command": "python3",
-            "args": ["${CLAUDE_PLUGIN_ROOT}/hooks/attacca_memory.py", "prompt-submit"],
+            "args": [
+              "-I",
+              "-S",
+              "${CLAUDE_PLUGIN_ROOT}/hooks/launch.py",
+              "hook",
+              "prompt-submit"
+            ],
             "async": true
           }
         ]
@@ -33,7 +45,13 @@
           {
             "type": "command",
             "command": "python3",
-            "args": ["${CLAUDE_PLUGIN_ROOT}/hooks/attacca_memory.py", "stop"],
+            "args": [
+              "-I",
+              "-S",
+              "${CLAUDE_PLUGIN_ROOT}/hooks/launch.py",
+              "hook",
+              "stop"
+            ],
             "timeout": 10
           }
         ]

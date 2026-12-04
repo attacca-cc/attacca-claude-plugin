@@ -3,8 +3,9 @@
     python3 tests/bench_hooks.py --runs 30
 
 The unit tests check behaviour with an in-process stub client. This measures the
-thing a user feels: one hook invocation the way Claude Code runs it -- a fresh
-interpreter, the event on stdin, the rendered block on stdout -- against a stub
+thing a user feels: one hook invocation the way Claude Code runs it -- the
+launcher, which execs the attacca-sidecar binary, the event on stdin, the
+rendered block on stdout -- against a stub
 sidecar (the loopback JSON-lines server attacca-sidecar runs) that answers the
 way Attacca does, including the ~150 ms the recall engine takes at the median.
 
@@ -29,11 +30,9 @@ import socketserver
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-SCRIPT = ROOT / "hooks" / "attacca_memory.py"
-sys.path.insert(0, str(ROOT / "hooks"))
-from sidecar import zyris_url  # noqa: E402
-
+LAUNCHER = ROOT / "hooks" / "launch.py"
 BASE_URL = "http://127.0.0.1:1/api"
+ZYRIS_URL = "ws://127.0.0.1:1/api/zyris/v1/ws"  # what the binary derives from BASE_URL
 
 SESSIONSTART_BUDGET_MS = 2000
 PROMPT_BUDGET_MS = 4000
@@ -95,7 +94,7 @@ def start_stub(delay, block_for, data_dir):
     server.block_for = block_for
     threading.Thread(target=server.serve_forever, daemon=True).start()
     os.makedirs(data_dir, exist_ok=True)
-    info = {"port": server.server_address[1], "token": "bench", "pid": 0, "server": zyris_url(BASE_URL)}
+    info = {"port": server.server_address[1], "token": "bench", "pid": 0, "server": ZYRIS_URL}
     Path(data_dir, "sidecar.json").write_text(json.dumps(info))
     return server
 
@@ -110,7 +109,7 @@ def child_env(data_dir):
 def run_hook(event, env, timeout=60):
     started = time.perf_counter()
     completed = subprocess.run(
-        [sys.executable, str(SCRIPT)],
+        [sys.executable, "-I", "-S", str(LAUNCHER), "hook"],
         input=json.dumps(event),
         capture_output=True,
         text=True,
@@ -155,8 +154,8 @@ def main(argv=None):
     parser.add_argument("--stamp", default="", help="suffix for the session ids, to defeat the recall ledger")
     args = parser.parse_args(argv)
 
-    if not SCRIPT.exists():
-        print(f"hook script not found: {SCRIPT}", file=sys.stderr)
+    if not LAUNCHER.exists():
+        print(f"launcher not found: {LAUNCHER}", file=sys.stderr)
         return 2
 
     block = {"start": build_block("attacca-memory", PROFILE_TARGET_CHARS),

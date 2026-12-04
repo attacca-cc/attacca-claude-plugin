@@ -25,7 +25,7 @@ MANIFEST = ROOT / ".claude-plugin" / "plugin.json"
 MARKETPLACE = ROOT / ".claude-plugin" / "marketplace.json"
 MCP = ROOT / ".mcp.json"
 HOOKS = ROOT / "hooks" / "hooks.json"
-SCRIPT = ROOT / "hooks" / "attacca_memory.py"
+SCRIPT = ROOT / "sidecar" / "src" / "client.rs"  # where the hooks read their options
 
 USER_CONFIG_REF = re.compile(r"\$\{user_config\.([A-Za-z0-9_]+)\}")
 PLUGIN_OPTION_ENV = re.compile(r"CLAUDE_PLUGIN_OPTION_([A-Z0-9_]+)")
@@ -88,9 +88,11 @@ class ManifestTest(unittest.TestCase):
         self.assertEqual(required, [])
 
     def test_the_sidecar_release_is_this_version(self):
-        # The hooks download the sidecar from the release named after this version.
-        text = (ROOT / "hooks" / "sidecar.py").read_text()
-        self.assertIn(f'PLUGIN_VERSION = "{self.manifest["version"]}"', text)
+        # The launcher downloads the binary from the release named after this version, and the
+        # release workflow builds the crate: all three say the same version.
+        version = self.manifest["version"]
+        self.assertIn(f'PLUGIN_VERSION = "{version}"', (ROOT / "hooks" / "launch.py").read_text())
+        self.assertIn(f'\nversion = "{version}"\n', (ROOT / "sidecar" / "Cargo.toml").read_text())
 
     def test_defaults_match_the_documented_base(self):
         # A bare host answers 405 at the edge proxy and the hooks fail open, so
@@ -103,7 +105,8 @@ class ManifestTest(unittest.TestCase):
         for server in load(MCP)["mcpServers"].values():
             for arg in server.get("args", []):
                 path = arg.replace("${CLAUDE_PLUGIN_ROOT}/", "")
-                self.assertTrue((ROOT / path).is_file(), f".mcp.json runs {arg}, which is not in the repository")
+                if path.endswith(".py"):
+                    self.assertTrue((ROOT / path).is_file(), f".mcp.json runs {arg}, which is not in the repository")
         for event, entries in hooks.items():
             for entry in entries:
                 for hook in entry["hooks"]:

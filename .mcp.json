@@ -3,7 +3,12 @@
     "attacca": {
       "type": "stdio",
       "command": "python3",
-      "args": ["${CLAUDE_PLUGIN_ROOT}/hooks/attacca_mcp.py"],
+      "args": [
+        "-I",
+        "-S",
+        "${CLAUDE_PLUGIN_ROOT}/hooks/launch.py",
+        "mcp"
+      ],
       "env": {
         "CLAUDE_PLUGIN_OPTION_ATTACCA_URL": "${user_config.attacca_url}",
         "CLAUDE_PLUGIN_DATA": "${CLAUDE_PLUGIN_DATA}",
